@@ -1,0 +1,26 @@
+[Unit]
+Description=p2pquake-notify: forward earthquake early warnings to Discord, Pushover and LINE
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+# 本番として動かしてよい印。Fargate と同時に動くと同じ地震が2回通知されるので、
+# 移行が済むまでは置きません。
+ConditionPathExists=/etc/p2pquake-notify/enabled
+StartLimitIntervalSec=0
+
+[Service]
+Environment=HOME=/root
+EnvironmentFile=/etc/p2pquake-notify/image.env
+ExecStartPre=-/usr/bin/docker rm --force p2pquake-notify
+ExecStartPre=/bin/sh -c 'docker image inspect "$IMAGE" >/dev/null 2>&1 || docker pull "$IMAGE"'
+# --user 0: SSM Agent が置く認証情報は root だけが読めるため。かわりに権限は
+# すべて外し、ファイルシステムも読み取り専用にする。ファイルではなくディレクトリを
+# 渡すのは、置き換え (rename) で更新されても新しいほうが見えるように。
+# ログは標準出力から journal に入り、CloudWatch Logs へはアプリが自分で送る。
+ExecStart=/usr/bin/docker run --rm --name p2pquake-notify --user 0 --cap-drop ALL --security-opt no-new-privileges --read-only --memory 200m --log-driver none --volume /root/.aws:/aws:ro --env-file /etc/p2pquake-notify/app.env ${IMAGE}
+ExecStop=/usr/bin/docker stop --time 20 p2pquake-notify
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

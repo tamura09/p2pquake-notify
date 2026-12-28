@@ -1,12 +1,34 @@
 # p2pquake-notify
 
-[P2P地震情報](https://www.p2pquake.net/) のJSON API v2 (WebSocket) に常時接続し、緊急地震速報・津波予報・地震情報を3系統のDiscord webhookへ振り分け、急ぐものはPushoverとLINEにも送る常駐サービスです。AWSリソースは [tamura09/aws-terraform](https://github.com/tamura09/aws-terraform) が所有し、このリポジトリはソースとイメージのビルド/デプロイだけを持ちます。
+[P2P地震情報](https://www.p2pquake.net/) のJSON API v2 (WebSocket) に常時接続し、緊急地震速報・津波予報・地震情報を3系統のDiscord webhookへ振り分け、急ぐものはPushoverとLINEにも送る常駐サービスです。AWSリソースは [tamura09/terraform](https://github.com/tamura09/terraform) が所有し、このリポジトリはソースとイメージのビルド/デプロイだけを持ちます。
 
-## なぜECS Fargateなのか
+## なぜ常駐なのか
 
 他の通知系 (`cost-notify`, `iassistant-notify`) はEventBridgeで起動するLambdaですが、この口だけ形が違います。上流がpush型のWebSocketなので接続を張りっぱなしにする必要があり、実行時間に上限のあるLambdaでは成立しないためです。RESTのポーリングに落とすこともできますが、1分間隔のポーリングでは緊急地震速報の意味がなくなります。
 
 リージョンは `ap-northeast-1`。上流が国内にあるので、`us-east-1` に置くと往復で150msほど損をします。これはアプリ側のどんな最適化よりも効きます。
+
+## 動かす場所
+
+本番は Lightsail (Debian 13、東京、x86) の1台で、ECS Fargate を 0 台で予備として残しています。Lightsail のほうが月に$8ほど安く、Fargate は 0 台なら費用がかかりません。**同時に両方を動かさないでください。** 同じ地震が2回通知されます。
+
+**Lightsail** ([host/](host/))
+- systemd の `p2pquake-notify.service` がコンテナを動かします。`/etc/p2pquake-notify/enabled` が無いと起動しません (Fargate と同時に動かさないための印)
+- AWS の認証は、SSM のハイブリッド登録で SSM Agent が更新し続ける一時的なものです。固定のアクセスキーはありません
+- ログは journal に残り、アプリが CloudWatch Logs (`/ecs/p2pquake-notify` の `lightsail/...`) にも送ります ([cloudwatch.go](cloudwatch.go))。パニックのトレースは journal だけに残ります
+- OS のセキュリティ更新は JST 3:00 ごろに自動で当たり、要るときだけ 4:00 に再起動します。Renovate からは OS のパッケージは見えません
+
+**予備への切り替え** ([watchdog/](watchdog/)、Lambda `p2pquake-notify-watchdog`、毎分)
+1. 生存記録が3分途絶えたら Lightsail を再起動します
+2. さらに3分待っても戻らなければ Lightsail を止め、止まったことを確かめて Fargate を1台にします
+3. 検知・切り替え・復旧を Pushover と Discord の `dev` に知らせます。戻らないとき・切り替えたときはおやすみモードでも鳴らします
+
+止まってから通知が再開するまで、最長で10分ほどです。その間に起きた地震は通知されません。上流の障害では切り替えません (替えても直らないため)。
+
+**Lightsail に戻す** (手動。この順番で)
+1. `aws ecs update-service --region ap-northeast-1 --cluster p2pquake-notify --service p2pquake-notify --desired-count 0` で予備を止める
+2. `aws lightsail start-instance --region ap-northeast-1 --instance-name p2pquake-notify` で起動する。生存記録が戻ると監視も元に戻ります。1のあと5分以内に戻らなければ、もう一度予備に切り替わります
+3. 止まっているあいだに `main` が進んでいたら、Build workflow を `workflow_dispatch` で実行する
 
 ## 通知の振り分け
 
@@ -158,6 +180,7 @@ LINEも送ったものを書き換えられず、無料枠の月間送信数が�
 | `GRAFANA_PUSH_TOKEN_PARAMETER_NAME` | (なし) | Grafana Cloudのpush token |
 | `METRICS_INTERVAL` | `1m` | ハートビートの送信間隔 |
 | `P2PQUAKE_HEARTBEAT_TABLE` | (なし) | 生存記録を毎分書くDynamoDBテーブル名。予備への切り替えの判断に使います。未設定なら書きません |
+| `P2PQUAKE_LOG_GROUP` | (なし) | ログを自分で送るCloudWatch Logsのロググループ。未設定なら標準エラーだけ (Fargateは`awslogs`が送るので未設定) |
 | `P2PQUAKE_RUNNER` | (なし) | 動いている場所 (`lightsail` など)。生存記録のキー。未設定なら書きません |
 | `AWS_ROTATING_CREDENTIALS_FILE` | (なし) | SSM Agentが書き換え続ける認証情報ファイル。タスクロールの無いLightsail用で、1分ごとに読み直します。SSM Agentが置く `/root/.aws/credentials` はrootだけが読めるので、`docker run --user 0 --cap-drop ALL` で動かし、読み取り専用で渡します (イメージの既定の `nonroot` では読めません) |
 
@@ -210,11 +233,11 @@ go test ./...
 
 ## CI/CD
 
-[.github/workflows/build.yml](.github/workflows/build.yml) がPRと `main` へのpushで `go vet` / `go test` を実行します。`main` へのpushではさらにarm64 (Fargate用) とamd64 (Lightsail用) のイメージをECR (`p2pquake-notify`) へpushし、`aws ecs update-service --force-new-deployment` でサービスを入れ替えます。認証はGitHub OIDCで、`aws-terraform` が定義する `github-actions-p2pquake-notify` ロールを引き受けます。
+[.github/workflows/build.yml](.github/workflows/build.yml) がPRと `main` へのpushで `go vet` / `go test` を実行します。`main` へのpushではさらにarm64 (Fargate用) とamd64 (Lightsail用) のイメージをcommit SHAのタグでECR (`p2pquake-notify`) へpushし、SSMのRun CommandでLightsailの `host/` とコンテナを入れ替えます。起動しなければ前の版に戻して失敗します。起動を確かめたあとで `:latest` を付け替え、`aws ecs update-service --force-new-deployment` で予備を入れ替えます (0台なら何も起きません)。Lightsailで失敗したときは `:latest` も予備も前の版のままです。サーバが止まっているとき (予備で動いているとき) は、起動を確かめていない版を予備に入れないように、どちらにも入れません。監視Lambdaは別のジョブが別のロールで更新します。認証はGitHub OIDCで、`tamura09/terraform` が定義する `github-actions-p2pquake-notify` ロールを引き受けます。
 
-タスク定義は `aws-terraform` が `:latest` を指したまま所有し、ワークフローは書き換えません。タスク定義にcommit SHAを埋めると、Terraformとデプロイワークフローが同じ属性を取り合って毎回planに差分が出ます。
+タスク定義は `tamura09/terraform` が `:latest` を指したまま所有し、ワークフローは書き換えません。タスク定義にcommit SHAを埋めると、Terraformとデプロイワークフローが同じ属性を取り合って毎回planに差分が出ます。
 
-デプロイ中は新旧のタスクを重ねません (`deployment_maximum_percent = 100`)。重ねるとWebSocket接続が一時的に2本になり、同じ地震が2回通知されます。引き換えに入れ替えの数十秒だけ受信が途切れますが、その間のイベントは再接続時の履歴補完が拾います。
+デプロイ中は新旧のタスクを重ねません (`deployment_maximum_percent = 100`)。重ねるとWebSocket接続が一時的に2本になり、同じ地震が2回通知されます。引き換えに入れ替えのあいだ (Lightsailで十数秒、Fargateで1分ほど) は受信が途切れます。**その間に起きた地震は、あとからも通知されません。** 履歴補完が通知するのは同じプロセスが再接続したときだけで、起動時の補完は二重通知を避けるために記録するだけだからです。地震が続いているときのデプロイは避けてください。
 
 ## 上流について
 
