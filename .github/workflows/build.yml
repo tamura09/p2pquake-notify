@@ -110,6 +110,7 @@ jobs:
       # Lightsail のサーバの設定 (host/) とコンテナを入れ替えます。サーバへは
       # SSM の Run Command で送るので、SSH のポートも鍵も要りません。
       - name: Deploy to Lightsail
+        id: lightsail
         env:
           IMAGE: ${{ steps.ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:${{ github.sha }}
         run: |
@@ -117,9 +118,10 @@ jobs:
             --filters Key=tag:Service,Values=p2pquake-notify \
             --query "InstanceInformationList[?PingStatus=='Online'].InstanceId | [0]" --output text)
           if [ "$node" = None ]; then
-            # 予備で動いているあいだはサーバが止まっています。戻したあとに
-            # workflow_dispatch で入れ直します。
-            echo "::warning::No p2pquake-notify server is online; skipped the Lightsail deployment."
+            # 予備で動いているあいだはサーバが止まっています。起動を確かめていない版を、
+            # 唯一動いている予備に入れないように、ここから先は飛ばします。Lightsail に
+            # 戻したあとに workflow_dispatch で入れ直します。
+            echo "::warning::No p2pquake-notify server is online; nothing was deployed. Run this workflow again after returning to Lightsail."
             exit 0
           fi
 
@@ -145,10 +147,12 @@ jobs:
             --query '[StandardOutputContent, StandardErrorContent]' --output text | tail -n 60
           echo "status: $status"
           [ "$status" = Success ]
+          echo "deployed=true" >> "$GITHUB_OUTPUT"
 
       # 予備の Fargate は :latest を引きます。Lightsail で起動を確かめてから付け替え、
       # 起動しない版で本番と予備が一緒に止まらないようにします。
       - name: Promote image to latest
+        if: ${{ steps.lightsail.outputs.deployed == 'true' }}
         env:
           REPOSITORY: ${{ steps.ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}
         run: docker buildx imagetools create --tag "${REPOSITORY}:latest" "${REPOSITORY}:${GITHUB_SHA}"
@@ -157,6 +161,7 @@ jobs:
       # 新しいイメージを引かせるためにサービスの再デプロイを促すだけで、
       # タスク定義そのものは書き換えません(Terraform と取り合いになるため)。
       - name: Redeploy ECS service
+        if: ${{ steps.lightsail.outputs.deployed == 'true' }}
         run: |
           aws ecs update-service \
             --cluster "${ECS_CLUSTER}" \
