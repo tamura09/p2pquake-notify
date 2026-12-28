@@ -157,6 +157,9 @@ LINEも送ったものを書き換えられず、無料枠の月間送信数が�
 | `GRAFANA_PROMETHEUS_USERNAME_PARAMETER_NAME` | (なし) | Grafana CloudのPrometheus username (instance ID) |
 | `GRAFANA_PUSH_TOKEN_PARAMETER_NAME` | (なし) | Grafana Cloudのpush token |
 | `METRICS_INTERVAL` | `1m` | ハートビートの送信間隔 |
+| `P2PQUAKE_HEARTBEAT_TABLE` | (なし) | 生存記録を毎分書くDynamoDBテーブル名。予備への切り替えの判断に使います。未設定なら書きません |
+| `P2PQUAKE_RUNNER` | (なし) | 動いている場所 (`lightsail` など)。生存記録のキー。未設定なら書きません |
+| `AWS_ROTATING_CREDENTIALS_FILE` | (なし) | SSM Agentが書き換え続ける認証情報ファイル。タスクロールの無いLightsail用で、1分ごとに読み直します |
 
 webhook URLそのものではなくSSMのパラメータ名を渡します。ECSのタスク定義はコンソールからもAPIからも平文で読めるので、値を置く場所ではありません。
 
@@ -196,7 +199,7 @@ go test ./...
 
 ## CI/CD
 
-[.github/workflows/build.yml](.github/workflows/build.yml) がPRと `main` へのpushで `go vet` / `go test` を実行します。`main` へのpushではさらにarm64イメージをECR (`p2pquake-notify`) へpushし、`aws ecs update-service --force-new-deployment` でサービスを入れ替えます。認証はGitHub OIDCで、`aws-terraform` が定義する `github-actions-p2pquake-notify` ロールを引き受けます。
+[.github/workflows/build.yml](.github/workflows/build.yml) がPRと `main` へのpushで `go vet` / `go test` を実行します。`main` へのpushではさらにarm64 (Fargate用) とamd64 (Lightsail用) のイメージをECR (`p2pquake-notify`) へpushし、`aws ecs update-service --force-new-deployment` でサービスを入れ替えます。認証はGitHub OIDCで、`aws-terraform` が定義する `github-actions-p2pquake-notify` ロールを引き受けます。
 
 タスク定義は `aws-terraform` が `:latest` を指したまま所有し、ワークフローは書き換えません。タスク定義にcommit SHAを埋めると、Terraformとデプロイワークフローが同じ属性を取り合って毎回planに差分が出ます。
 

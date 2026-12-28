@@ -21,7 +21,7 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
 
 # static-debian12 はシェルもパッケージマネージャも持たず、CA証明書だけを持ちます。
 # タイムゾーンデータは time/tzdata でバイナリに埋め込み済みです。
-# プラットフォームは buildx の --platform (ワークフローで linux/arm64) が決めます。
+# プラットフォームは buildx の --platform (ワークフローで linux/arm64 と linux/amd64) が決めます。
 FROM gcr.io/distroless/static-debian12:nonroot
 
 COPY --from=build /out/p2pquake-notify /p2pquake-notify

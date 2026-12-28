@@ -18,7 +18,6 @@ import (
 	// time.LoadLocation("Asia/Tokyo") が起動時に失敗します。
 	_ "time/tzdata"
 
-	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/ssm"
 )
@@ -58,7 +57,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	awsConfig, err := awsconfig.LoadDefaultConfig(ctx)
+	awsConfig, err := loadAWSConfig(ctx)
 	if err != nil {
 		log.Fatalf("load AWS config: %v", err)
 	}
@@ -139,6 +138,12 @@ func main() {
 	wg.Go(func() {
 		pusher.run(ctx)
 	})
+	if beat := newHeartbeat(dynamodb.NewFromConfig(awsConfig)); beat != nil {
+		log.Printf("heartbeat: table=%s runner=%s", beat.table, beat.runner)
+		wg.Go(func() {
+			beat.run(ctx)
+		})
+	}
 
 	receiver.run(ctx)
 
