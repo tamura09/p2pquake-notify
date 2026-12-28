@@ -67,7 +67,8 @@ jobs:
     #
     # ここを push 限定にしておくと、その操作をするのに手元でアカウントの認証情報を
     # 使うことになります。このジョブが assume するロールは ECR の p2pquake-notify
-    # リポジトリと、ECS の同名サービスへの UpdateService だけに絞られています。
+    # リポジトリ、ECS の同名サービスへの UpdateService と、Lightsail のサーバ1台への
+    # ssm:SendCommand に絞られています。最後のものは root で任意のコマンドを実行できます。
     if: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-26.04-arm
     defaults:

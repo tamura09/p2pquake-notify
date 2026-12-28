@@ -13,6 +13,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -161,17 +162,22 @@ func (p *awsPlatform) startStandby(ctx context.Context) error {
 }
 
 // notify は Pushover と Discord の dev チャンネルへ送ります。送れなくても切り替えは
-// 止めません。片方だけ失敗することもあるので、別々に試します。
+// 止めません。片方が応答しなくても、もう片方は届くように、期限を分けて同時に送ります。
 func (p *awsPlatform) notify(ctx context.Context, title, message string, urgent bool) {
 	log.Printf("notify urgent=%t: %s: %s", urgent, title, message)
-	ctx, cancel := context.WithTimeout(ctx, notifyDeadline)
-	defer cancel()
-	if err := p.sendPushover(ctx, title, message, urgent); err != nil {
-		log.Printf("pushover: %v", err)
+	var wg sync.WaitGroup
+	send := func(name string, deliver func(context.Context) error) {
+		wg.Go(func() {
+			ctx, cancel := context.WithTimeout(ctx, notifyDeadline)
+			defer cancel()
+			if err := deliver(ctx); err != nil {
+				log.Printf("%s: %v", name, err)
+			}
+		})
 	}
-	if err := p.sendDiscord(ctx, title, message); err != nil {
-		log.Printf("discord: %v", err)
-	}
+	send("pushover", func(ctx context.Context) error { return p.sendPushover(ctx, title, message, urgent) })
+	send("discord", func(ctx context.Context) error { return p.sendDiscord(ctx, title, message) })
+	wg.Wait()
 }
 
 func (p *awsPlatform) parameter(ctx context.Context, name string) (string, error) {

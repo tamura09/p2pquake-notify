@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -133,7 +134,11 @@ func (c *cloudWatchLog) send(ctx context.Context, events []types.InputLogEvent, 
 		if _, err := c.client.CreateLogStream(ctx, &cloudwatchlogs.CreateLogStreamInput{
 			LogGroupName: &c.group, LogStreamName: &c.stream,
 		}); err != nil {
-			return fmt.Errorf("create stream: %w", err)
+			// 作れたのに応答だけ失われると、次からはこのエラーになります。
+			var exists *types.ResourceAlreadyExistsException
+			if !errors.As(err, &exists) {
+				return fmt.Errorf("create stream: %w", err)
+			}
 		}
 		c.created = true
 	}

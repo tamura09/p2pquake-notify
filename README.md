@@ -27,7 +27,7 @@
 
 **Lightsail に戻す** (手動。この順番で)
 1. `aws ecs update-service --region ap-northeast-1 --cluster p2pquake-notify --service p2pquake-notify --desired-count 0` で予備を止める
-2. `aws lightsail start-instance --region ap-northeast-1 --instance-name p2pquake-notify` で起動する。生存記録が戻ると監視も元に戻ります
+2. `aws lightsail start-instance --region ap-northeast-1 --instance-name p2pquake-notify` で起動する。生存記録が戻ると監視も元に戻ります。1のあと5分以内に戻らなければ、もう一度予備に切り替わります
 3. 止まっているあいだに `main` が進んでいたら、Build workflow を `workflow_dispatch` で実行する
 
 ## 通知の振り分け

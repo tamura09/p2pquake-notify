@@ -9,16 +9,21 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs"
+	"github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs/types"
 )
 
 type fakeCloudWatchLogs struct {
 	streams int
 	fail    bool
+	exists  bool
 	batches [][]string
 }
 
 func (f *fakeCloudWatchLogs) CreateLogStream(context.Context, *cloudwatchlogs.CreateLogStreamInput, ...func(*cloudwatchlogs.Options)) (*cloudwatchlogs.CreateLogStreamOutput, error) {
 	f.streams++
+	if f.exists {
+		return nil, &types.ResourceAlreadyExistsException{}
+	}
 	return &cloudwatchlogs.CreateLogStreamOutput{}, nil
 }
 
@@ -72,7 +77,7 @@ func TestCloudWatchLog(t *testing.T) {
 
 func TestCloudWatchLogDropsTheOldest(t *testing.T) {
 	t.Setenv("P2PQUAKE_LOG_GROUP", "group")
-	client := &fakeCloudWatchLogs{}
+	client := &fakeCloudWatchLogs{exists: true}
 	c := newCloudWatchLog(client, time.Now())
 	for i := range logBufferLines + 5 {
 		fmt.Fprintf(c, "%d\n", i)

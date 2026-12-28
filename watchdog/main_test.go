@@ -136,3 +136,17 @@ func TestStartsTheStandbyEvenIfTheServerWillNotStop(t *testing.T) {
 		t.Errorf("standby = %t, phase = %s", f.standby, f.saved.Phase)
 	}
 }
+
+func TestStartsTheStandbyAgainWhenTheServerDoesNotReturn(t *testing.T) {
+	f, w := newFake()
+	f.saved = state{Phase: phaseFailedOver, Since: f.clock}
+	f.server, f.lastBeat = "stopped", time.Time{}
+	minutes(t, f, w, 5)
+	if len(f.calls) != 0 || f.saved.Phase != phaseReturning {
+		t.Fatalf("calls = %q, phase = %s", f.calls, f.saved.Phase)
+	}
+	minutes(t, f, w, 1)
+	if !f.standby || f.saved.Phase != phaseFailedOver || f.urgent != 2 {
+		t.Errorf("standby = %t, phase = %s, urgent = %d", f.standby, f.saved.Phase, f.urgent)
+	}
+}

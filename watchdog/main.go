@@ -52,7 +52,7 @@ func (w *watchdog) run(ctx context.Context) error {
 		if act, current, err = w.step(ctx, current); err != nil {
 			return err
 		}
-		if act != actStop || !w.now().Before(deadline) {
+		if (act != actStop && act != actGiveUp) || !w.now().Before(deadline) {
 			return nil
 		}
 		w.sleep(stopInterval)
@@ -96,6 +96,12 @@ func (w *watchdog) step(ctx context.Context, current state) (action, state, erro
 		if err := w.stopServer(ctx); err != nil {
 			log.Printf("stop: %v", err)
 		}
+	case actGiveUp:
+		w.notify(ctx, "Lightsail に戻せません",
+			"予備 (Fargate) が 0 台になりましたが、Lightsail が動き出しません。もう一度予備に切り替えます。", true)
+		if err := w.stopServer(ctx); err != nil {
+			log.Printf("stop: %v", err)
+		}
 	case actRecovered:
 		w.notify(ctx, "地震通知のサーバが戻りました", "Lightsail は再起動で直りました。止まっていた間の地震は通知されていません。", false)
 	case actReturned:
@@ -132,7 +138,7 @@ func (w *watchdog) observe(ctx context.Context, current state) (observation, err
 			log.Printf("server state: %v", err)
 		}
 		seen.ServerStopped = server == "stopped"
-	case phaseFailedOver:
+	case phaseFailedOver, phaseReturning:
 		if seen.StandbyWanted, err = w.standbyWanted(ctx); err != nil {
 			return seen, fmt.Errorf("read standby: %w", err)
 		}

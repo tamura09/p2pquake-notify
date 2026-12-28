@@ -11,6 +11,8 @@ const (
 	// stopGrace を過ぎても Lightsail の停止を確かめられなければ、二重に通知するほうが
 	// 何も届かないよりよいので、予備を起動します。
 	stopGrace = 3 * time.Minute
+	// returnGrace は、人が予備を止めてから Lightsail が動き出すまで待つ時間です。
+	returnGrace = 5 * time.Minute
 )
 
 // phase は監視がいまどこまで手を打ったか。DynamoDB に残し、毎分の実行で引き継ぎます。
@@ -21,6 +23,7 @@ const (
 	phaseRestarted  phase = "restarted"
 	phaseStopping   phase = "stopping"
 	phaseFailedOver phase = "failed_over"
+	phaseReturning  phase = "returning"
 )
 
 type state struct {
@@ -45,6 +48,7 @@ const (
 	actStandby   action = "standby"
 	actRecovered action = "recovered"
 	actReturned  action = "returned"
+	actGiveUp    action = "give_up"
 )
 
 // decide は次に打つ手と、打てたときの状態を返します。
@@ -67,10 +71,19 @@ func decide(s state, o observation) (action, state) {
 			return actStandby, state{phaseFailedOver, o.Now}
 		}
 		return actStop, s
-	case phaseFailedOver:
-		// 戻すのは人です。予備を 0 台にして Lightsail を起動すると、ここで監視に戻ります。
-		if alive && !o.StandbyWanted {
+	case phaseFailedOver, phaseReturning:
+		// 戻すのは人です。予備を 0 台にして Lightsail を起動すると、監視に戻ります。
+		// 予備を止めたのに Lightsail が動き出さなければ、どちらも動いていないので、
+		// また予備に切り替えます。
+		switch {
+		case o.StandbyWanted:
+			s.Phase = phaseFailedOver
+		case alive:
 			return actReturned, state{phaseOK, o.Now}
+		case s.Phase == phaseFailedOver:
+			return actNone, state{phaseReturning, o.Now}
+		case o.Now.Sub(s.Since) >= returnGrace:
+			return actGiveUp, state{phaseStopping, o.Now}
 		}
 	default:
 		if !alive {

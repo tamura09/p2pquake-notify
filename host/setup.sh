@@ -13,7 +13,8 @@ export HOME=/root DEBIAN_FRONTEND=noninteractive
 # 作ったばかりのサーバでは、初回起動の apt がまだ動いていることがある。
 cloud-init status --wait >/dev/null 2>&1 || true
 
-packages=(docker.io amazon-ecr-credential-helper unattended-upgrades)
+# docker-cli は Debian 13 で docker.io から分かれ、推奨パッケージ扱いになった。
+packages=(docker.io docker-cli amazon-ecr-credential-helper unattended-upgrades)
 if ! dpkg --status "${packages[@]}" >/dev/null 2>&1; then
   apt-get -o DPkg::Lock::Timeout=300 update -q
   apt-get -o DPkg::Lock::Timeout=300 install -yq --no-install-recommends "${packages[@]}"
