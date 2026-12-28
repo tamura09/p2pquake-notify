@@ -102,9 +102,11 @@ func (w *watchdog) step(ctx context.Context, current state) (action, state, erro
 		if err := w.stopServer(ctx); err != nil {
 			log.Printf("stop: %v", err)
 		}
-	case actDuplicate:
-		w.notify(ctx, "地震通知が二重に動いています",
-			"予備 (Fargate) に切り替えたあとも Lightsail が動いています。Lightsail を止めます。", true)
+	case actDuplicate, actStopAgain:
+		if act == actDuplicate {
+			w.notify(ctx, "地震通知が二重に動いています",
+				"予備 (Fargate) に切り替えたあとも Lightsail が動いています。Lightsail を止めます。", true)
+		}
 		if err := w.stopServer(ctx); err != nil {
 			log.Printf("stop: %v", err)
 		}

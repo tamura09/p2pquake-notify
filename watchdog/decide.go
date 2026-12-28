@@ -50,6 +50,7 @@ const (
 	actReturned  action = "returned"
 	actGiveUp    action = "give_up"
 	actDuplicate action = "duplicate"
+	actStopAgain action = "stop_again"
 )
 
 // decide は次に打つ手と、打てたときの状態を返します。
@@ -80,9 +81,14 @@ func decide(s state, o observation) (action, state) {
 		case o.StandbyWanted:
 			s.Phase = phaseFailedOver
 			// 止めきれなかった Lightsail が動き続けると、同じ地震が2回通知されます。
-			// 止まるまで毎分頼み直します。
-			if alive && !o.ServerStopped {
+			// 止まるまで毎分頼み直します。生存記録だけが書けずに通知は動いている
+			// こともあるので、記録が無くても頼みます。
+			switch {
+			case o.ServerStopped:
+			case alive:
 				return actDuplicate, s
+			default:
+				return actStopAgain, s
 			}
 		case alive:
 			return actReturned, state{phaseOK, o.Now}
