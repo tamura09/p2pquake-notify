@@ -60,10 +60,12 @@ jobs:
   deploy:
     name: Deploy
     needs: test
-    # workflow_dispatch も通します。コードを変えずに再デプロイしたい時があるためです。
-    # Fargate のプラットフォーム更新でタスクが退役する時など、入れ替わる瞬間を自分で
-    # 選びたい場面がそれにあたります(このサービスは新旧のタスクを重ねない設定なので、
-    # 入れ替えの間は通知が止まります。起きている時間に済ませたい)。
+    # workflow_dispatch も通します。コードを変えずに Lightsail へ入れ直したい時 (予備から
+    # 戻したあとや、サーバを作り直したあと) があるためです。
+    #
+    # 予備の Fargate だけを入れ替えたいとき (タスクの退役の予告が来た時など) は、この
+    # ジョブでは Lightsail が動いていないと飛ばされるので、
+    # aws ecs update-service --force-new-deployment を直接実行します。
     #
     # ここを push 限定にしておくと、その操作をするのに手元でアカウントの認証情報を
     # 使うことになります。このジョブが assume するロールは ECR の p2pquake-notify
@@ -144,10 +146,16 @@ jobs:
             case "$status" in Pending | InProgress | Delayed) ;; *) break ;; esac
           done
           aws ssm get-command-invocation --command-id "$command" --instance-id "$node" \
-            --query '[StandardOutputContent, StandardErrorContent]' --output text | tail -n 60
+            --query '[StandardOutputContent, StandardErrorContent]' --output text | tail -n 60 | tee output.txt
           echo "status: $status"
           [ "$status" = Success ]
-          echo "deployed=true" >> "$GITHUB_OUTPUT"
+          # setup.sh は、起動を確かめたときだけ最後にこの行を出します。起動の許可
+          # (/etc/p2pquake-notify/enabled) が無いサーバでは、置くだけで終わります。
+          if grep -qxF "running $IMAGE" output.txt; then
+            echo "deployed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::The server is prepared but not allowed to start; left the standby as it is."
+          fi
 
       # 予備の Fargate は :latest を引きます。Lightsail で起動を確かめてから付け替え、
       # 起動しない版で本番と予備が一緒に止まらないようにします。
