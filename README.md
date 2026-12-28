@@ -157,6 +157,9 @@ LINEも送ったものを書き換えられず、無料枠の月間送信数が�
 | `GRAFANA_PROMETHEUS_USERNAME_PARAMETER_NAME` | (なし) | Grafana CloudのPrometheus username (instance ID) |
 | `GRAFANA_PUSH_TOKEN_PARAMETER_NAME` | (なし) | Grafana Cloudのpush token |
 | `METRICS_INTERVAL` | `1m` | ハートビートの送信間隔 |
+| `P2PQUAKE_HEARTBEAT_TABLE` | (なし) | 生存記録を毎分書くDynamoDBテーブル名。予備への切り替えの判断に使います。未設定なら書きません |
+| `P2PQUAKE_RUNNER` | (なし) | 動いている場所 (`lightsail` など)。生存記録のキー。未設定なら書きません |
+| `AWS_ROTATING_CREDENTIALS_FILE` | (なし) | SSM Agentが書き換え続ける認証情報ファイル。タスクロールの無いLightsail用で、1分ごとに読み直します。SSM Agentが置く `/root/.aws/credentials` はrootだけが読めるので、`docker run --user 0 --cap-drop ALL` で動かし、読み取り専用で渡します (イメージの既定の `nonroot` では読めません) |
 
 webhook URLそのものではなくSSMのパラメータ名を渡します。ECSのタスク定義はコンソールからもAPIからも平文で読めるので、値を置く場所ではありません。
 
@@ -180,6 +183,17 @@ Grafana Cloudへ毎分押し込む `p2pquake_last_message_age_seconds` を見て
 | `p2pquake_duplicates_dropped_total` | 重複排除で落とした件数 |
 | `p2pquake_decode_failures_total` | デコードできなかった件数。増えたら上流の形式変更を疑う |
 
+### 予備への切り替えに使う生存記録
+
+Grafanaは人に知らせるためのもので、予備へ自動で切り替えるかどうかは、DynamoDBに毎分書く生存記録で決めます ([heartbeat.go](heartbeat.go))。**項目名や間隔を変えるときは、読む側の監視も一緒に直してください。**
+
+| 項目 | 意味 |
+| --- | --- |
+| `runner` | キー。動いている場所 (`P2PQUAKE_RUNNER`)。場所ごとに1行で、毎分上書きします |
+| `beat_at` | 書いた時刻 (UNIX秒)。これが古ければ、プロセスかサーバが止まっています |
+| `ws_connected` | 書いた時点でWebSocketが繋がっていたか |
+| `last_message_at` | 最後に受信した時刻 (UNIX秒)。まだ受信していなければありません。`beat_at` が新しいのにこれが古ければ、上流の障害か接続の不調です |
+
 ## ローカルでの動作確認
 
 サンドボックスがダミーの地震を流し続けてくれるので、本物の地震を待たずに通知の見た目とルーティングを確認できます。
@@ -196,7 +210,7 @@ go test ./...
 
 ## CI/CD
 
-[.github/workflows/build.yml](.github/workflows/build.yml) がPRと `main` へのpushで `go vet` / `go test` を実行します。`main` へのpushではさらにarm64イメージをECR (`p2pquake-notify`) へpushし、`aws ecs update-service --force-new-deployment` でサービスを入れ替えます。認証はGitHub OIDCで、`aws-terraform` が定義する `github-actions-p2pquake-notify` ロールを引き受けます。
+[.github/workflows/build.yml](.github/workflows/build.yml) がPRと `main` へのpushで `go vet` / `go test` を実行します。`main` へのpushではさらにarm64 (Fargate用) とamd64 (Lightsail用) のイメージをECR (`p2pquake-notify`) へpushし、`aws ecs update-service --force-new-deployment` でサービスを入れ替えます。認証はGitHub OIDCで、`aws-terraform` が定義する `github-actions-p2pquake-notify` ロールを引き受けます。
 
 タスク定義は `aws-terraform` が `:latest` を指したまま所有し、ワークフローは書き換えません。タスク定義にcommit SHAを埋めると、Terraformとデプロイワークフローが同じ属性を取り合って毎回planに差分が出ます。
 

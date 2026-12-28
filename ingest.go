@@ -151,6 +151,7 @@ func (i *ingest) connectAndRead(ctx context.Context) error {
 		}
 
 		lastMessageAt.Store(time.Now().UnixMilli())
+		lastReceivedAt.Store(time.Now().UnixMilli())
 		messagesReceived.Add(1)
 		i.handle(data)
 	}
