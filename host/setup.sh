@@ -56,12 +56,13 @@ start_and_check() {
     [ "$(docker inspect -f '{{.State.Running}}' p2pquake-notify 2>/dev/null)" = true ]
 }
 
-install -m 0644 "$here/app.env" /etc/p2pquake-notify/app.env
+# 先に取っておき、止まっている時間をコンテナの入れ替えだけにする。取れなければ
+# ここで終わり、設定はいまの版のまま残る。
 printf '{"credHelpers":{"%s":"ecr-login"}}\n' "$registry" > /root/.docker/config.json
-install -m 0644 "$here/p2pquake-notify.service" "$unit"
-
-# 先に取っておき、止まっている時間をコンテナの入れ替えだけにする。
 docker pull --quiet "$image"
+
+install -m 0644 "$here/app.env" /etc/p2pquake-notify/app.env
+install -m 0644 "$here/p2pquake-notify.service" "$unit"
 printf 'IMAGE=%s\n' "$image" > /etc/p2pquake-notify/image.env
 
 systemctl daemon-reload

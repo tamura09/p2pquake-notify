@@ -233,7 +233,7 @@ go test ./...
 
 ## CI/CD
 
-[.github/workflows/build.yml](.github/workflows/build.yml) がPRと `main` へのpushで `go vet` / `go test` を実行します。`main` へのpushではさらにarm64 (Fargate用) とamd64 (Lightsail用) のイメージをECR (`p2pquake-notify`) へpushし、`aws ecs update-service --force-new-deployment` でサービスを入れ替えます (0台なら何も起きません)。続けてLightsailへ、SSMのRun Commandで `host/` とコンテナを入れ替えます。監視Lambdaは別のジョブが別のロールで更新します。認証はGitHub OIDCで、`tamura09/terraform` が定義する `github-actions-p2pquake-notify` ロールを引き受けます。
+[.github/workflows/build.yml](.github/workflows/build.yml) がPRと `main` へのpushで `go vet` / `go test` を実行します。`main` へのpushではさらにarm64 (Fargate用) とamd64 (Lightsail用) のイメージをcommit SHAのタグでECR (`p2pquake-notify`) へpushし、SSMのRun CommandでLightsailの `host/` とコンテナを入れ替えます。起動しなければ前の版に戻して失敗します。起動を確かめたあとで `:latest` を付け替え、`aws ecs update-service --force-new-deployment` で予備を入れ替えます (0台なら何も起きません)。Lightsailで失敗したときは `:latest` も予備も前の版のままです。サーバが止まっているときはLightsailを飛ばして `:latest` を付け替えます。監視Lambdaは別のジョブが別のロールで更新します。認証はGitHub OIDCで、`tamura09/terraform` が定義する `github-actions-p2pquake-notify` ロールを引き受けます。
 
 タスク定義は `tamura09/terraform` が `:latest` を指したまま所有し、ワークフローは書き換えません。タスク定義にcommit SHAを埋めると、Terraformとデプロイワークフローが同じ属性を取り合って毎回planに差分が出ます。
 
