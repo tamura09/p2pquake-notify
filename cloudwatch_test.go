@@ -90,3 +90,18 @@ func TestCloudWatchLogDropsTheOldest(t *testing.T) {
 		t.Errorf("%d lines, starting with %q", len(got), got[:2])
 	}
 }
+
+func TestCloudWatchLogDropsLinesTooOldForOneBatch(t *testing.T) {
+	t.Setenv("P2PQUAKE_LOG_GROUP", "group")
+	client := &fakeCloudWatchLogs{}
+	c := newCloudWatchLog(client, time.Now())
+	fmt.Fprintln(c, "yesterday")
+	*c.pending[0].Timestamp -= (25 * time.Hour).Milliseconds()
+	fmt.Fprintln(c, "today")
+	if err := c.flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := client.batches[0]; len(got) != 2 || !strings.Contains(got[0], "dropped 1") || got[1] != "today" {
+		t.Errorf("got %q", got)
+	}
+}

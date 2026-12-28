@@ -21,6 +21,8 @@ const (
 	// 収まる数で、あふれたら古いものから捨てます (手元の journal には残ります)。
 	logBufferLines = 1000
 	logMaxLine     = 900
+	// PutLogEvents は、1回の中の時刻の幅が24時間を超えると全体を拒否します。
+	logMaxSpan = 23 * time.Hour
 )
 
 // cloudWatchLog は標準のログを CloudWatch Logs にも送ります。
@@ -113,6 +115,11 @@ func (c *cloudWatchLog) flush(ctx context.Context) error {
 	c.mu.Unlock()
 	if len(events) == 0 {
 		return nil
+	}
+	oldest := *events[len(events)-1].Timestamp - logMaxSpan.Milliseconds()
+	for *events[0].Timestamp < oldest {
+		events = events[1:]
+		dropped++
 	}
 
 	err := c.send(ctx, events, dropped)

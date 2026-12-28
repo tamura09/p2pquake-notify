@@ -1,6 +1,6 @@
 # p2pquake-notify
 
-[P2P地震情報](https://www.p2pquake.net/) のJSON API v2 (WebSocket) に常時接続し、緊急地震速報・津波予報・地震情報を3系統のDiscord webhookへ振り分け、急ぐものはPushoverとLINEにも送る常駐サービスです。AWSリソースは [tamura09/aws-terraform](https://github.com/tamura09/aws-terraform) が所有し、このリポジトリはソースとイメージのビルド/デプロイだけを持ちます。
+[P2P地震情報](https://www.p2pquake.net/) のJSON API v2 (WebSocket) に常時接続し、緊急地震速報・津波予報・地震情報を3系統のDiscord webhookへ振り分け、急ぐものはPushoverとLINEにも送る常駐サービスです。AWSリソースは [tamura09/terraform](https://github.com/tamura09/terraform) が所有し、このリポジトリはソースとイメージのビルド/デプロイだけを持ちます。
 
 ## なぜ常駐なのか
 
@@ -233,9 +233,9 @@ go test ./...
 
 ## CI/CD
 
-[.github/workflows/build.yml](.github/workflows/build.yml) がPRと `main` へのpushで `go vet` / `go test` を実行します。`main` へのpushではさらにarm64 (Fargate用) とamd64 (Lightsail用) のイメージをECR (`p2pquake-notify`) へpushし、`aws ecs update-service --force-new-deployment` でサービスを入れ替えます (0台なら何も起きません)。続けてLightsailへ、SSMのRun Commandで `host/` とコンテナを入れ替えます。監視Lambdaは別のジョブが別のロールで更新します。認証はGitHub OIDCで、`aws-terraform` が定義する `github-actions-p2pquake-notify` ロールを引き受けます。
+[.github/workflows/build.yml](.github/workflows/build.yml) がPRと `main` へのpushで `go vet` / `go test` を実行します。`main` へのpushではさらにarm64 (Fargate用) とamd64 (Lightsail用) のイメージをECR (`p2pquake-notify`) へpushし、`aws ecs update-service --force-new-deployment` でサービスを入れ替えます (0台なら何も起きません)。続けてLightsailへ、SSMのRun Commandで `host/` とコンテナを入れ替えます。監視Lambdaは別のジョブが別のロールで更新します。認証はGitHub OIDCで、`tamura09/terraform` が定義する `github-actions-p2pquake-notify` ロールを引き受けます。
 
-タスク定義は `aws-terraform` が `:latest` を指したまま所有し、ワークフローは書き換えません。タスク定義にcommit SHAを埋めると、Terraformとデプロイワークフローが同じ属性を取り合って毎回planに差分が出ます。
+タスク定義は `tamura09/terraform` が `:latest` を指したまま所有し、ワークフローは書き換えません。タスク定義にcommit SHAを埋めると、Terraformとデプロイワークフローが同じ属性を取り合って毎回planに差分が出ます。
 
 デプロイ中は新旧のタスクを重ねません (`deployment_maximum_percent = 100`)。重ねるとWebSocket接続が一時的に2本になり、同じ地震が2回通知されます。引き換えに入れ替えの数十秒だけ受信が途切れますが、その間のイベントは再接続時の履歴補完が拾います。
 

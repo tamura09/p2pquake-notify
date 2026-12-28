@@ -66,7 +66,7 @@ func (w *watchdog) step(ctx context.Context, current state) (action, state, erro
 	}
 	act, next := decide(current, seen)
 	if act == actStandby {
-		return act, next, w.failOver(ctx, next)
+		return act, next, w.failOver(ctx, next, seen.ServerStopped)
 	}
 	if next != current {
 		// 手を打つ前に残します。あとにすると、残せなかったときに毎分再起動して、
@@ -102,6 +102,12 @@ func (w *watchdog) step(ctx context.Context, current state) (action, state, erro
 		if err := w.stopServer(ctx); err != nil {
 			log.Printf("stop: %v", err)
 		}
+	case actDuplicate:
+		w.notify(ctx, "地震通知が二重に動いています",
+			"予備 (Fargate) に切り替えたあとも Lightsail が動いています。Lightsail を止めます。", true)
+		if err := w.stopServer(ctx); err != nil {
+			log.Printf("stop: %v", err)
+		}
 	case actRecovered:
 		w.notify(ctx, "地震通知のサーバが戻りました", "Lightsail は再起動で直りました。止まっていた間の地震は通知されていません。", false)
 	case actReturned:
@@ -111,7 +117,7 @@ func (w *watchdog) step(ctx context.Context, current state) (action, state, erro
 }
 
 // failOver は予備を起動できてから状態を進めます。失敗したら次の1分でやり直します。
-func (w *watchdog) failOver(ctx context.Context, next state) error {
+func (w *watchdog) failOver(ctx context.Context, next state, serverStopped bool) error {
 	if err := w.startStandby(ctx); err != nil {
 		w.notify(ctx, "地震通知が止まっています", "予備 (Fargate) を起動できません。1 分後にやり直します。", true)
 		return fmt.Errorf("start standby: %w", err)
@@ -119,8 +125,11 @@ func (w *watchdog) failOver(ctx context.Context, next state) error {
 	if err := w.saveState(ctx, next); err != nil {
 		return fmt.Errorf("save state: %w", err)
 	}
-	w.notify(ctx, "地震通知を予備に切り替えました",
-		"予備 (Fargate) を起動しました。1〜2 分で通知が再開します。止まっていた間の地震は通知されていません。Lightsail に戻すのは手動です。", true)
+	message := "予備 (Fargate) を起動しました。1〜2 分で通知が再開します。止まっていた間の地震は通知されていません。Lightsail に戻すのは手動です。"
+	if !serverStopped {
+		message += "Lightsail が止まったことは確かめられていません。動いていれば、同じ地震が 2 回通知されます。"
+	}
+	w.notify(ctx, "地震通知を予備に切り替えました", message, true)
 	return nil
 }
 
@@ -133,17 +142,22 @@ func (w *watchdog) observe(ctx context.Context, current state) (observation, err
 	}
 	switch current.Phase {
 	case phaseStopping:
-		server, err := w.serverState(ctx)
-		if err != nil {
-			log.Printf("server state: %v", err)
-		}
-		seen.ServerStopped = server == "stopped"
+		seen.ServerStopped = w.serverStopped(ctx)
 	case phaseFailedOver, phaseReturning:
 		if seen.StandbyWanted, err = w.standbyWanted(ctx); err != nil {
 			return seen, fmt.Errorf("read standby: %w", err)
 		}
+		seen.ServerStopped = seen.StandbyWanted && w.serverStopped(ctx)
 	}
 	return seen, nil
+}
+
+func (w *watchdog) serverStopped(ctx context.Context) bool {
+	server, err := w.serverState(ctx)
+	if err != nil {
+		log.Printf("server state: %v", err)
+	}
+	return server == "stopped"
 }
 
 func silence(seen observation) string {

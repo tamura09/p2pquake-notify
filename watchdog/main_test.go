@@ -150,3 +150,12 @@ func TestStartsTheStandbyAgainWhenTheServerDoesNotReturn(t *testing.T) {
 		t.Errorf("standby = %t, phase = %s, urgent = %d", f.standby, f.saved.Phase, f.urgent)
 	}
 }
+
+func TestStopsAServerThatKeepsRunningNextToTheStandby(t *testing.T) {
+	f, w := newFake()
+	f.saved, f.standby = state{Phase: phaseFailedOver, Since: f.clock}, true
+	minutes(t, f, w, 2)
+	if want := []string{"notify", "stop"}; !slices.Equal(f.calls, want) || f.urgent != 1 {
+		t.Errorf("calls = %q, urgent = %d", f.calls, f.urgent)
+	}
+}

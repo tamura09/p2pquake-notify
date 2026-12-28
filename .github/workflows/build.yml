@@ -104,23 +104,8 @@ jobs:
           provenance: false
           tags: |
             ${{ steps.ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:${{ github.sha }}
-            ${{ steps.ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:latest
           cache-from: type=gha
           cache-to: type=gha,mode=max
-
-      # タスク定義は Terraform が :latest を指したまま所有しています。ここでは
-      # 新しいイメージを引かせるためにサービスの再デプロイを促すだけで、
-      # タスク定義そのものは書き換えません(Terraform と取り合いになるため)。
-      - name: Redeploy ECS service
-        run: |
-          aws ecs update-service \
-            --cluster "${ECS_CLUSTER}" \
-            --service "${ECS_SERVICE}" \
-            --force-new-deployment \
-            --no-cli-pager > /dev/null
-          aws ecs wait services-stable \
-            --cluster "${ECS_CLUSTER}" \
-            --services "${ECS_SERVICE}"
 
       # Lightsail のサーバの設定 (host/) とコンテナを入れ替えます。サーバへは
       # SSM の Run Command で送るので、SSH のポートも鍵も要りません。
@@ -160,6 +145,27 @@ jobs:
             --query '[StandardOutputContent, StandardErrorContent]' --output text | tail -n 60
           echo "status: $status"
           [ "$status" = Success ]
+
+      # 予備の Fargate は :latest を引きます。Lightsail で起動を確かめてから付け替え、
+      # 起動しない版で本番と予備が一緒に止まらないようにします。
+      - name: Promote image to latest
+        env:
+          REPOSITORY: ${{ steps.ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}
+        run: docker buildx imagetools create --tag "${REPOSITORY}:latest" "${REPOSITORY}:${GITHUB_SHA}"
+
+      # タスク定義は Terraform が :latest を指したまま所有しています。ここでは
+      # 新しいイメージを引かせるためにサービスの再デプロイを促すだけで、
+      # タスク定義そのものは書き換えません(Terraform と取り合いになるため)。
+      - name: Redeploy ECS service
+        run: |
+          aws ecs update-service \
+            --cluster "${ECS_CLUSTER}" \
+            --service "${ECS_SERVICE}" \
+            --force-new-deployment \
+            --no-cli-pager > /dev/null
+          aws ecs wait services-stable \
+            --cluster "${ECS_CLUSTER}" \
+            --services "${ECS_SERVICE}"
 
   # 予備への切り替えを決める Lambda (watchdog/)。通知そのものとは別に入れ替えます。
   watchdog:

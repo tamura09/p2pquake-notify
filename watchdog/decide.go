@@ -35,7 +35,7 @@ type state struct {
 type observation struct {
 	Now           time.Time
 	Beat          time.Time // 生存記録が無ければゼロ値
-	ServerStopped bool      // Lightsail が stopped だと確かめられた
+	ServerStopped bool      // Lightsail が stopped だと確かめられた (見る必要があるときだけ)
 	StandbyWanted bool      // 予備の desired count が 1 以上
 }
 
@@ -49,6 +49,7 @@ const (
 	actRecovered action = "recovered"
 	actReturned  action = "returned"
 	actGiveUp    action = "give_up"
+	actDuplicate action = "duplicate"
 )
 
 // decide は次に打つ手と、打てたときの状態を返します。
@@ -78,6 +79,11 @@ func decide(s state, o observation) (action, state) {
 		switch {
 		case o.StandbyWanted:
 			s.Phase = phaseFailedOver
+			// 止めきれなかった Lightsail が動き続けると、同じ地震が2回通知されます。
+			// 止まるまで毎分頼み直します。
+			if alive && !o.ServerStopped {
+				return actDuplicate, s
+			}
 		case alive:
 			return actReturned, state{phaseOK, o.Now}
 		case s.Phase == phaseFailedOver:

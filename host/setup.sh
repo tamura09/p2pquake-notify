@@ -37,9 +37,28 @@ install -D -m 0644 "$here/apt-daily-upgrade.timer.conf" /etc/systemd/system/apt-
 install -D -m 0644 "$here/journald.conf" /etc/systemd/journald.conf.d/p2pquake-notify.conf
 
 install -d -m 0755 /etc/p2pquake-notify /root/.docker
+
+# 新しい版が起動しなければ、いまの版に戻す。壊れた版のまま通知を止めないため。
+unit=/etc/systemd/system/p2pquake-notify.service
+previous=$(mktemp -d)
+trap 'rm -rf "$previous"' EXIT
+if [ -e /etc/p2pquake-notify/image.env ]; then
+  cp -p /etc/p2pquake-notify/{image,app}.env "$unit" "$previous/"
+fi
+
+# 設定を読めずに落ちると Restart=always で繰り返すので、少し待って確かめる。
+start_and_check() {
+  systemctl daemon-reload
+  systemctl reset-failed p2pquake-notify.service 2>/dev/null || true
+  systemctl restart p2pquake-notify.service || return 1
+  sleep 20
+  [ "$(systemctl show -p NRestarts --value p2pquake-notify.service)" = 0 ] &&
+    [ "$(docker inspect -f '{{.State.Running}}' p2pquake-notify 2>/dev/null)" = true ]
+}
+
 install -m 0644 "$here/app.env" /etc/p2pquake-notify/app.env
 printf '{"credHelpers":{"%s":"ecr-login"}}\n' "$registry" > /root/.docker/config.json
-install -m 0644 "$here/p2pquake-notify.service" /etc/systemd/system/p2pquake-notify.service
+install -m 0644 "$here/p2pquake-notify.service" "$unit"
 
 # 先に取っておき、止まっている時間をコンテナの入れ替えだけにする。
 docker pull --quiet "$image"
@@ -54,13 +73,18 @@ if [ ! -e /etc/p2pquake-notify/enabled ]; then
   exit 0
 fi
 
-systemctl restart p2pquake-notify.service
-# 設定を読めずに落ちると Restart=always で繰り返すので、少し待って確かめる。
-sleep 20
-if [ "$(systemctl show -p NRestarts --value p2pquake-notify.service)" != 0 ] ||
-  [ "$(docker inspect -f '{{.State.Running}}' p2pquake-notify)" != true ]; then
+if ! start_and_check; then
   journalctl -u p2pquake-notify.service -n 30 --no-pager -o cat
-  echo "p2pquake-notify did not stay up" >&2
+  echo "$image did not stay up" >&2
+  if [ -e "$previous/image.env" ]; then
+    cp -p "$previous"/{image,app}.env /etc/p2pquake-notify/
+    cp -p "$previous/p2pquake-notify.service" "$unit"
+    if start_and_check; then
+      echo "went back to $(cat /etc/p2pquake-notify/image.env)" >&2
+    else
+      echo "the previous version did not stay up either" >&2
+    fi
+  fi
   exit 1
 fi
 docker image prune --all --force --filter until=168h >/dev/null
