@@ -19,6 +19,9 @@ const rotatingCredentialsTTL = time.Minute
 // Lightsail にはタスクロールにあたるものが無く、SSM Agent (ハイブリッド登録) が
 // /root/.aws/credentials に置く一時的な認証情報を使います。SDK の標準の読み方は
 // 起動時に1度読むだけで、ファイルに期限が書かれていないため読み直しもしません。
+// ファイルは root だけが読めるので、Lightsail ではコンテナを root (権限はすべて外す) で
+// 動かします。イメージの既定の nonroot では読めません。
+//
 // そのままでは1時間ほどで LINE のグループ一覧も生存記録も失敗し始めるので、
 // 期限のあるものとして返し、SDK に読み直させます。
 type rotatingFileCredentials struct {
