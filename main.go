@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -18,6 +19,7 @@ import (
 	// time.LoadLocation("Asia/Tokyo") が起動時に失敗します。
 	_ "time/tzdata"
 
+	"github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/ssm"
 )
@@ -61,11 +63,25 @@ func main() {
 	if err != nil {
 		log.Fatalf("load AWS config: %v", err)
 	}
+	// 設定の読み込みに失敗して終わるときの行も送れるよう、最初に差し込みます。
+	shipped := newCloudWatchLog(cloudwatchlogs.NewFromConfig(awsConfig), time.Now())
+	if shipped != nil {
+		log.SetOutput(io.MultiWriter(os.Stderr, shipped))
+		go shipped.run(ctx)
+		defer shipped.flushOrComplain()
+	}
+	fatalf := func(format string, args ...any) {
+		log.Printf(format, args...)
+		if shipped != nil {
+			shipped.flushOrComplain()
+		}
+		os.Exit(1)
+	}
 	application := &app{parameters: ssm.NewFromConfig(awsConfig)}
 
 	cfg, err := loadConfig(ctx, application)
 	if err != nil {
-		log.Fatalf("load config: %v", err)
+		fatalf("load config: %v", err)
 	}
 
 	apiClient := newAPIClient()

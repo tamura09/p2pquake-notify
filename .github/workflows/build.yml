@@ -15,7 +15,9 @@ permissions:
 
 concurrency:
   group: build-${{ github.ref }}
-  cancel-in-progress: true
+  # デプロイは途中で止めません。サーバの入れ替えの最中に止まると、通知が止まった
+  # ままになりかねないためです。
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   AWS_ACCOUNT_ID: "222165754930"
@@ -24,6 +26,9 @@ env:
   ECR_REPOSITORY: p2pquake-notify
   ECS_CLUSTER: p2pquake-notify
   ECS_SERVICE: p2pquake-notify
+  WATCHDOG_ROLE_TO_ASSUME: "arn:aws:iam::222165754930:role/github-actions-lambda-deploy-p2pquake-notify"
+  WATCHDOG_NAME: p2pquake-notify-watchdog
+  ARTIFACT_BUCKET: aws-terraform-lambda-artifacts-222165754930-ap-northeast-1
 
 jobs:
   test:
@@ -48,6 +53,9 @@ jobs:
 
       - name: Go test
         run: go test ./...
+
+      - name: ShellCheck
+        run: shellcheck host/*.sh
 
   deploy:
     name: Deploy
@@ -112,3 +120,90 @@ jobs:
           aws ecs wait services-stable \
             --cluster "${ECS_CLUSTER}" \
             --services "${ECS_SERVICE}"
+
+      # Lightsail のサーバの設定 (host/) とコンテナを入れ替えます。サーバへは
+      # SSM の Run Command で送るので、SSH のポートも鍵も要りません。
+      - name: Deploy to Lightsail
+        env:
+          IMAGE: ${{ steps.ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:${{ github.sha }}
+        run: |
+          node=$(aws ssm describe-instance-information \
+            --filters Key=tag:Service,Values=p2pquake-notify \
+            --query "InstanceInformationList[?PingStatus=='Online'].InstanceId | [0]" --output text)
+          if [ "$node" = None ]; then
+            # 予備で動いているあいだはサーバが止まっています。戻したあとに
+            # workflow_dispatch で入れ直します。
+            echo "::warning::No p2pquake-notify server is online; skipped the Lightsail deployment."
+            exit 0
+          fi
+
+          files=$(tar -C host -czf - . | base64 -w0)
+          jq -n --arg files "$files" --arg image "$IMAGE" '{commands: [
+            "set -eu",
+            "rm -rf /opt/p2pquake-notify && mkdir -p /opt/p2pquake-notify",
+            "echo \($files) | base64 -d | tar -xz -C /opt/p2pquake-notify",
+            "bash /opt/p2pquake-notify/setup.sh \($image)"
+          ], executionTimeout: ["900"]}' > parameters.json
+          command=$(aws ssm send-command --document-name AWS-RunShellScript \
+            --instance-ids "$node" --parameters file://parameters.json \
+            --comment "p2pquake-notify ${GITHUB_SHA::12}" --query Command.CommandId --output text)
+
+          status=Pending
+          for _ in $(seq 180); do
+            sleep 5
+            status=$(aws ssm get-command-invocation --command-id "$command" --instance-id "$node" \
+              --query Status --output text 2>/dev/null || echo Pending)
+            case "$status" in Pending | InProgress | Delayed) ;; *) break ;; esac
+          done
+          aws ssm get-command-invocation --command-id "$command" --instance-id "$node" \
+            --query '[StandardOutputContent, StandardErrorContent]' --output text | tail -n 60
+          echo "status: $status"
+          [ "$status" = Success ]
+
+  # 予備への切り替えを決める Lambda (watchdog/)。通知そのものとは別に入れ替えます。
+  watchdog:
+    name: Deploy watchdog
+    needs: test
+    if: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
+    runs-on: ubuntu-26.04-arm
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Setup Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+
+      - name: Build
+        run: |
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -tags lambda.norpc -ldflags="-s -w" -o bootstrap ./watchdog
+          zip -q "${WATCHDOG_NAME}.zip" bootstrap
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6
+        with:
+          role-to-assume: ${{ env.WATCHDOG_ROLE_TO_ASSUME }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      # 関数は Terraform (tamura09/terraform) が作ります。最初の1回だけは artifact が
+      # 先に要るので、関数がまだ無ければ置くだけで終わります。
+      - name: Deploy
+        run: |
+          aws s3 cp --only-show-errors "${WATCHDOG_NAME}.zip" "s3://${ARTIFACT_BUCKET}/lambda/${WATCHDOG_NAME}.zip"
+          if ! error=$(aws lambda get-function-configuration --function-name "$WATCHDOG_NAME" 2>&1 >/dev/null); then
+            if [[ "$error" == *ResourceNotFoundException* ]]; then
+              echo "::notice::${WATCHDOG_NAME} does not exist yet; uploaded the artifact only."
+              exit 0
+            fi
+            echo "$error" >&2
+            exit 1
+          fi
+          aws lambda update-function-code --function-name "$WATCHDOG_NAME" \
+            --s3-bucket "$ARTIFACT_BUCKET" --s3-key "lambda/${WATCHDOG_NAME}.zip" --no-cli-pager > /dev/null
+          aws lambda wait function-updated --function-name "$WATCHDOG_NAME"
