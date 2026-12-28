@@ -28,13 +28,13 @@ func TestHeartbeat(t *testing.T) {
 	t.Setenv("P2PQUAKE_RUNNER", "lightsail")
 	h := newHeartbeat(writer)
 
-	previous := lastMessageAt.Swap(0)
-	t.Cleanup(func() { lastMessageAt.Store(previous) })
+	previous := lastReceivedAt.Swap(0)
+	t.Cleanup(func() { lastReceivedAt.Store(previous) })
 	now := time.Unix(1_800_000_000, 0)
 	if err := h.beat(t.Context(), now); err != nil {
 		t.Fatal(err)
 	}
-	lastMessageAt.Store(now.Add(-30 * time.Second).UnixMilli())
+	lastReceivedAt.Store(now.Add(-30 * time.Second).UnixMilli())
 	if err := h.beat(t.Context(), now); err != nil {
 		t.Fatal(err)
 	}

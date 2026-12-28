@@ -38,7 +38,10 @@ var (
 	backfilledEvents  atomic.Int64
 
 	wsConnected   atomic.Bool
-	lastMessageAt atomic.Int64 // Unix milliseconds
+	lastMessageAt atomic.Int64 // Unix milliseconds。接続できた時刻でも進みます。
+
+	// lastReceivedAt は実際に受信した時刻だけで進みます (Unix milliseconds)。
+	lastReceivedAt atomic.Int64
 )
 
 const metricJobLabel = "p2pquake-notify"

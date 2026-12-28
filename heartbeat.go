@@ -66,7 +66,9 @@ func (h *heartbeat) beat(ctx context.Context, now time.Time) error {
 		"ws_connected": &types.AttributeValueMemberBOOL{Value: wsConnected.Load()},
 	}
 	// 上流の障害と自分の障害を見分けるための記録。まだ受信していなければ書きません。
-	if last := lastMessageAt.Load(); last > 0 {
+	// 接続できただけで進む lastMessageAt は使いません。繋がるのに何も流れてこない
+	// 障害が見えなくなるためです。
+	if last := lastReceivedAt.Load(); last > 0 {
 		item["last_message_at"] = unixSeconds(time.UnixMilli(last))
 	}
 	_, err := h.client.PutItem(ctx, &dynamodb.PutItemInput{TableName: aws.String(h.table), Item: item})
