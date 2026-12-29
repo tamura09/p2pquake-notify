@@ -13,7 +13,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/ecs v1.109.2
 	github.com/aws/aws-sdk-go-v2/service/lightsail v1.75.0
 	github.com/aws/aws-sdk-go-v2/service/ssm v1.84.0
-	github.com/coder/websocket v1.8.15
+	github.com/coder/websocket v1.8.16
 	github.com/golang/snappy v1.0.0
 	github.com/prometheus/prometheus v0.316.0
 )
